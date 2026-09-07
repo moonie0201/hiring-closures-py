@@ -97,7 +97,7 @@ def _fetch(
     """URL or local path. Buyers get a delivered file; the free sample is a URL."""
     text = str(source)
     if not text.startswith(("http://", "https://")):
-        return Path(text).read_bytes()
+        return Path(text).expanduser().read_bytes()
     if client is not None:
         response = client.get(text, headers=headers)
     else:
@@ -114,8 +114,14 @@ def _text(blob: bytes) -> str:
     return blob.decode("utf-8")
 
 
-def parse(text: str) -> list[Closure]:
-    """Parse the six-column closure CSV. Raises :class:`ValueError` if it is not one."""
+def parse(text: str, *, strict: bool = False) -> list[Closure]:
+    """Parse the six-column closure CSV. Raises :class:`ValueError` if it is not one.
+
+    ``strict=True`` raises on a row whose ``open``/``added``/``removed`` fields fail the
+    existing numeric conversion (or are truncated at the physical end of the file) instead
+    of skipping that line. It does not add schema, date, or count validation beyond what
+    the conversion already does.
+    """
     reader = csv.DictReader(io.StringIO(text))
     missing = set(COLUMNS) - set(reader.fieldnames or ())
     if missing:
@@ -134,6 +140,8 @@ def parse(text: str) -> list[Closure]:
                 )
             )
         except (TypeError, ValueError):
+            if strict:
+                raise ValueError(f"invalid closures record at line {reader.line_num}") from None
             continue  # a truncated or malformed line costs that line, not the file
     rows.sort(key=lambda r: (r.d, r.provider, r.company))
     return rows
@@ -145,6 +153,7 @@ def load(
     headers: dict[str, str] | None = None,
     timeout: float = 30.0,
     client: httpx.Client | None = None,
+    strict: bool = False,
 ) -> list[Closure]:
     """Load closure rows from a URL or a local file.
 
@@ -152,8 +161,12 @@ def load(
     no 72-hour window: ``load("https://.../archive.csv.gz", headers={"Authorization": ...})``
     or ``load("~/archive.csv.gz")`` for a delivered file. Pass ``client`` to reuse a
     configured :class:`httpx.Client` (proxy, retries, auth).
+
+    ``strict`` is forwarded to :func:`parse`: it raises on a row whose numeric fields fail
+    the existing conversion (or are truncated at the physical end of the file) instead of
+    skipping that line, and does not add schema, date, or count validation.
     """
-    return parse(_text(_fetch(source, headers, timeout, client)))
+    return parse(_text(_fetch(source, headers, timeout, client)), strict=strict)
 
 
 def load_events(
