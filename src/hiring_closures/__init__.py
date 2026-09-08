@@ -179,7 +179,9 @@ def load_events(
     """Load a paid job-level event file (JSONL). Parsed, not analysed — the rows are
     dicts with the documented event keys. There is no free source for this."""
     rows = []
-    for line in _text(_fetch(source, headers, timeout, client)).splitlines():
+    # JSONL framing is LF, not Unicode line boundaries: str.splitlines() also splits on
+    # separators like U+2028 that are valid JSON string content, corrupting those records.
+    for line in _text(_fetch(source, headers, timeout, client)).split("\n"):
         line = line.strip()
         if not line:
             continue
