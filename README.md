@@ -16,8 +16,12 @@ Recruitee, Rippling and Personio.
 That daily diff is what this package reads.
 
 ```bash
-pip install hiring-closures
+pip install https://github.com/moonie0201/hiring-closures-py/releases/download/v0.1.1/hiring_closures-0.1.1-py3-none-any.whl
 ```
+
+PyPI publication is not available for this release. The GitHub asset URL above becomes
+installable after the authorized operator publishes the v0.1.1 release; it is not live
+before then.
 
 ```python
 from hiring_closures import load, recent_closures, company_summary
@@ -160,7 +164,11 @@ postings observed in the window that stopped being returned. It is approximate w
 are missing from the window.
 
 `to_dataframe` is the only call that needs pandas; without it, it raises an `ImportError`
-naming the extra (`pip install 'hiring-closures[pandas]'`) and everything else keeps working.
+naming the extra. After the GitHub release is published, install the optional dependency with:
+
+```bash
+pip install 'hiring-closures[pandas] @ https://github.com/moonie0201/hiring-closures-py/releases/download/v0.1.1/hiring_closures-0.1.1-py3-none-any.whl'
+```
 
 ## Licences
 

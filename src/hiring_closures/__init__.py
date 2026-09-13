@@ -23,7 +23,7 @@ from typing import Any
 
 import httpx
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "FREE_SAMPLE_URL",
@@ -111,7 +111,7 @@ def _text(blob: bytes) -> str:
     """Gzip is detected by magic bytes, so `.csv` and `.csv.gz` are the same call."""
     if blob[:2] == b"\x1f\x8b":
         blob = gzip.decompress(blob)
-    return blob.decode("utf-8")
+    return blob.decode("utf-8-sig")
 
 
 def parse(text: str, *, strict: bool = False) -> list[Closure]:
@@ -122,7 +122,7 @@ def parse(text: str, *, strict: bool = False) -> list[Closure]:
     of skipping that line. It does not add schema, date, or count validation beyond what
     the conversion already does.
     """
-    reader = csv.DictReader(io.StringIO(text))
+    reader = csv.DictReader(io.StringIO(text.removeprefix("\ufeff")))
     missing = set(COLUMNS) - set(reader.fieldnames or ())
     if missing:
         raise ValueError(f"not a closures file: missing column(s) {sorted(missing)}")
