@@ -7,26 +7,27 @@ Greenhouse returns `first_published`, Lever returns `createdAt`, Ashby returns
 `publishedAt`. One unauthenticated call gets you a posting date and `days_open`, today, for
 free. That is not a dataset — that is a field.
 
-The other side of the posting is not in any API. No provider tells you that a posting which
-answered yesterday does not answer today. It exists only if somebody took a snapshot
-yesterday, took another one today, and diffed them. We do that every day, at 03:00, 03:25,
-03:50 and 04:15 UTC, across 1,574 company boards on Greenhouse, Lever, Ashby,
-Recruitee, Rippling and Personio.
-
-That daily diff is what this package reads.
+This package reads day-by-day observations of postings that appeared on, and stopped
+appearing on, public ATS boards. Collection started on 2026-08-26; coverage varies by
+observation day and provider. A schedule is not a guarantee that every board was measured.
+Check the dates in the file before using it for a current report.
 
 ```bash
-pip install https://github.com/moonie0201/hiring-closures-py/releases/download/v0.1.1/hiring_closures-0.1.1-py3-none-any.whl
+pip install https://github.com/moonie0201/hiring-closures-py/releases/download/v0.1.2/hiring_closures-0.1.2-py3-none-any.whl
 ```
 
-PyPI publication is not available for this release. The GitHub asset URL above becomes
-installable after the authorized operator publishes the v0.1.1 release; it is not live
-before then.
+Install from the [GitHub release](https://github.com/moonie0201/hiring-closures-py/releases/tag/v0.1.2).
+The release includes the wheel, source archive and SHA256SUMS. PyPI publication is not
+available for this release.
 
 ```python
-from hiring_closures import load, recent_closures, company_summary
+from hiring_closures import load, recent_closures, company_summary, freshness
 
-rows = load()  # free sample, no key, no account
+rows = load(strict=True)  # free sample, no key, no account
+status = freshness(rows)
+print(status.status, status.latest_day, status.age_days, status.coverage)
+if status.status != "fresh":
+    raise RuntimeError("Sample dates need review before a current report")
 for r in recent_closures(rows, days=7)[:10]:
     print(r.d, r.provider, r.company, "removed", r.removed)
 
@@ -47,8 +48,9 @@ on top of it.
 
 ## The free sample
 
-Six columns, one row per company per day, rolling 72-hour (three-day) window, republished
-daily, under
+Six columns, one row per company per day, the last three observation days available.
+Publication is scheduled daily; gaps or delays can make this longer than 72 clock hours.
+Check [observed coverage](https://moonie0201.github.io/hiring-closures/coverage.json). Published under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 | field | meaning |
@@ -69,15 +71,18 @@ There is no key, no signup, and no rate limit beyond GitHub's own.
 
 ## The paid archive
 
-The free file is a 72-hour (three-day) window on purpose: CC0 is irrevocable, so anything
+The free file contains the last three available observation days on purpose: CC0 is irrevocable, so anything
 published free is permanently outside the asset. The archive is the asset.
 
-1. **The same six columns with no window** — full depth back to 2026-08-26 and forward,
-   including Personio and Recruitee.
+1. **The same six columns with no rolling window** — only the dates actually observed
+   through the delivered cutoff, with collection beginning 2026-08-26,
+   with the providers and cutoff listed in the delivered coverage table. Personio is
+   excluded from public and sold exports.
 2. **Job-level event rows**: `d, provider, company, job_id, ev, t, loc, dept, url, posted,
    days_open, changed`, where `ev` is `added` / `removed` / `changed`.
-3. **Derived per-company metrics**: closure rate, median `days_open` of removed postings,
-   repost frequency, net velocity, department and location cuts.
+3. **Derived metrics are not included in the existing dated bundle.** Bespoke metrics
+   or recurring delivery require separate scope and availability agreement. The SDK
+   computes only the documented `company_summary` aggregates from supplied rows.
 
 Both load through the same client:
 
@@ -96,9 +101,10 @@ resale, and republication as a public dataset are not licensed. Data is supplied
 observed, with no warranty of accuracy; see the method note above for what a closure record
 does and does not mean.
 
-Orders are taken by email at **mooniegilog@gmail.com** and invoiced on delivery. No card
-payment method is available yet — Stripe does not operate in South Korea, where this is
-operated.
+The [dated-export page](https://moonie0201.github.io/hiring-closures/export.html) lists the
+actual bundled cutoff and availability. The free sample's latest date does not update a
+previously bundled export. Ask **mooniegilog@gmail.com** about required dates and providers
+before ordering; recurring delivery is subject to an agreed scope, not promised by this SDK.
 
 Coverage disclosure for buyers: Recruitee's careers-site API requires an authorization
 token from 10 February 2027; Recruitee coverage after that date depends on a migration
@@ -148,26 +154,69 @@ is public and permanent, and copies already downloaded are outside our control.
 
 | call | what it does |
 |---|---|
-| `load(source=FREE_SAMPLE_URL, *, headers=None, timeout=30.0, client=None)` | closure rows from a URL or a local path; `.csv` and `.csv.gz` both work |
+| `load(source=FREE_SAMPLE_URL, *, headers=None, timeout=30.0, client=None, strict=False)` | closure rows from a URL or a local path; `.csv` and `.csv.gz` both work |
 | `load_events(source, ...)` | a paid job-level JSONL file, parsed into dicts |
-| `parse(text)` | the CSV parser on its own, for data you already hold |
+| `parse(text, *, strict=False)` | the CSV parser on its own, for data you already hold |
 | `recent_closures(rows, *, days=7, provider=None, company=None, min_removed=1)` | the last `days` observation days **present in the data**, newest first |
+| `freshness(rows, *, as_of=None, max_age_days=1)` | UTC observation age and per-day observed board coverage; no network calls |
 | `company_summary(rows)` | one `Summary` per company: `days, open_latest, added, removed, net, closure_rate` |
 | `to_dataframe(rows)` | pandas DataFrame; pandas is optional and only this call needs it |
+
+`parse(..., strict=True)` and `load(..., strict=True)` raise `ValueError` on empty or
+duplicate CSV header names, including unused extra columns. For this check only, each
+name is trimmed of surrounding whitespace, stripped of one leading UTF-8 BOM character,
+trimmed again, and casefolded. Thus `removed`, ` REMOVED ` and `\ufeffremoved` collide.
+Errors identify the column position (starting at 1), without echoing record values.
+This comparison does not rename columns: the six required names must still match the
+lowercase names above exactly. A single BOM at the beginning of the file remains accepted.
+Unique extra columns are ignored; the six columns may be reordered.
+
+Strict mode also raises on a row whose numeric fields cannot be converted, rather than
+skipping it. It adds no other schema, date or count validation. Empty `added` remains
+`None` for a baseline observation.
+
+The default `strict=False` preserves permissive parsing: an exactly duplicated header
+uses the last column's value, and extra columns (including empty names or differently
+spelled names such as ` REMOVED `) are ignored. Names are not normalized in this mode.
+Malformed numeric rows are skipped, and missing required names raise in both modes.
+Use strict mode to reject ambiguous headers before reading any records.
 
 `recent_closures` windows on the newest date in the file, not on today's date, because the
 published file lags the observation by a day and a wall-clock window would silently drop
 the newest data.
+
+`freshness` checks observation dates, not the download timestamp. `fresh` means the newest
+valid date is at most `max_age_days` old; it does **not** certify collection completeness.
+Empty input, invalid dates and future dates yield `unknown`. With no valid dates, the
+first/latest day, age and gap counts are `None`, not zero. Invalid-date rows are excluded
+from coverage and counted separately. Future dates retain a negative age for inspection.
+
+```python
+from datetime import date
+from dataclasses import asdict
+
+report = freshness(rows, as_of=date(2026, 10, 2), max_age_days=1)
+print(asdict(report))  # serializable metadata; no individual job records
+```
+
+`coverage` reports unique `(provider, company)` boards per observed day and baseline-row
+counts. `missing_calendar_days` counts dates absent between the file's first and last days.
+`boards_missing_latest` counts previously observed boards absent on the newest date; a
+missing board is not treated as closed. Neither metric knows the expected watchlist or
+why a board is absent. Duplicate company-days are counted in `duplicate_rows` and do not
+inflate board counts. Filter rows by provider/company before this check when freshness
+of that subset matters. `recent_closures` continues to use observation days, including for
+stale archives; call `freshness` explicitly when wall-clock recency matters.
 
 `closure_rate` is `removed / (open on the first day + added after it)` — the share of
 postings observed in the window that stopped being returned. It is approximate when days
 are missing from the window.
 
 `to_dataframe` is the only call that needs pandas; without it, it raises an `ImportError`
-naming the extra. After the GitHub release is published, install the optional dependency with:
+naming the extra. Install the optional dependency with:
 
 ```bash
-pip install 'hiring-closures[pandas] @ https://github.com/moonie0201/hiring-closures-py/releases/download/v0.1.1/hiring_closures-0.1.1-py3-none-any.whl'
+pip install 'hiring-closures[pandas] @ https://github.com/moonie0201/hiring-closures-py/releases/download/v0.1.2/hiring_closures-0.1.2-py3-none-any.whl'
 ```
 
 ## Licences
@@ -182,6 +231,12 @@ right.
 **This package** is MIT.
 
 ## Development
+
+For a delivered JSONL or gzipped JSONL file, use
+`load_events("delivery.jsonl.gz", strict=True)` to reject malformed JSON and
+non-object records with their physical line number. The default remains lenient
+and skips these records for compatibility. Strict loading checks record framing,
+not the event schema, coverage, source rights, or payment status.
 
 ```bash
 uv venv && uv pip install -e '.[pandas]' pytest ruff

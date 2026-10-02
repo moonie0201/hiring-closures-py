@@ -2,7 +2,7 @@
 stopped appearing on, public ATS boards.
 
 The free sample is a six-column company-day table published under CC0. A paid archive is
-the same six columns without the 72-hour window, plus job-level event files. Everything
+the same six columns without the rolling window, plus job-level event files. Everything
 here is pure over already-loaded rows except :func:`load` and :func:`load_events`, so the
 analysis functions work offline and in tests.
 
@@ -23,13 +23,18 @@ from typing import Any
 
 import httpx
 
-__version__ = "0.1.1"
+from .freshness import DayCoverage, Freshness, freshness
+
+__version__ = "0.1.2"
 
 __all__ = [
     "FREE_SAMPLE_URL",
     "COLUMNS",
     "Closure",
     "Summary",
+    "DayCoverage",
+    "Freshness",
+    "freshness",
     "load",
     "load_events",
     "parse",
@@ -38,9 +43,8 @@ __all__ = [
     "to_dataframe",
 ]
 
-#: The free 72-hour sample -- three observation days, rebuilt daily. No key, no account, no
-#: rate limit beyond GitHub's own. 72 hours rather than longer because CC0 is irrevocable, so
-#: anything published free is permanently outside the paid archive.
+#: The last three available observation days, scheduled for daily publication. Check
+#: freshness explicitly: missing days can make the window longer than 72 clock hours.
 FREE_SAMPLE_URL = (
     "https://raw.githubusercontent.com/moonie0201/hiring-closures/main/data/sample/closures-72h.csv"
 )
@@ -119,10 +123,24 @@ def parse(text: str, *, strict: bool = False) -> list[Closure]:
 
     ``strict=True`` raises on a row whose ``open``/``added``/``removed`` fields fail the
     existing numeric conversion (or are truncated at the physical end of the file) instead
-    of skipping that line. It does not add schema, date, or count validation beyond what
-    the conversion already does.
+    of skipping that line. It also rejects empty or duplicate header names, comparing
+    names after trimming whitespace, removing a leading BOM, trimming again and casefolding.
+    This comparison does not rename columns; required names still match exactly. No other
+    schema, date, or count validation is added. Non-strict parsing keeps the last value
+    for an exactly duplicated name and ignores extra columns.
     """
     reader = csv.DictReader(io.StringIO(text.removeprefix("\ufeff")))
+    if strict:
+        seen = set()
+        for position, name in enumerate(reader.fieldnames or (), start=1):
+            normalized = name.strip().removeprefix("\ufeff").strip().casefold()
+            if not normalized:
+                raise ValueError(f"invalid closures header: empty column at position {position}")
+            if normalized in seen:
+                raise ValueError(
+                    f"invalid closures header: duplicate column at position {position}"
+                )
+            seen.add(normalized)
     missing = set(COLUMNS) - set(reader.fieldnames or ())
     if missing:
         raise ValueError(f"not a closures file: missing column(s) {sorted(missing)}")
@@ -158,13 +176,14 @@ def load(
     """Load closure rows from a URL or a local file.
 
     ``load()`` reads the free public sample. A paid archive is the same six columns with
-    no 72-hour window: ``load("https://.../archive.csv.gz", headers={"Authorization": ...})``
+    no rolling window: ``load("https://.../archive.csv.gz", headers={"Authorization": ...})``
     or ``load("~/archive.csv.gz")`` for a delivered file. Pass ``client`` to reuse a
     configured :class:`httpx.Client` (proxy, retries, auth).
 
-    ``strict`` is forwarded to :func:`parse`: it raises on a row whose numeric fields fail
-    the existing conversion (or are truncated at the physical end of the file) instead of
-    skipping that line, and does not add schema, date, or count validation.
+    ``strict`` is forwarded to :func:`parse`: it rejects empty or duplicate headers and
+    raises on a row whose numeric fields fail the existing conversion (or are truncated
+    at the physical end of the file) instead of skipping that line. See :func:`parse` for
+    header comparison rules; no other schema, date, or count validation is added.
     """
     return parse(_text(_fetch(source, headers, timeout, client)), strict=strict)
 
@@ -175,22 +194,32 @@ def load_events(
     headers: dict[str, str] | None = None,
     timeout: float = 30.0,
     client: httpx.Client | None = None,
+    strict: bool = False,
 ) -> list[dict[str, Any]]:
     """Load a paid job-level event file (JSONL). Parsed, not analysed — the rows are
-    dicts with the documented event keys. There is no free source for this."""
+    dicts with the documented event keys. There is no free source for this.
+
+    With ``strict=True``, malformed JSON or non-object rows raise ValueError with
+    the physical line number instead of silently losing delivered records.
+    Event schema and commercial rights are not validated by this option.
+    """
     rows = []
     # JSONL framing is LF, not Unicode line boundaries: str.splitlines() also splits on
     # separators like U+2028 that are valid JSON string content, corrupting those records.
-    for line in _text(_fetch(source, headers, timeout, client)).split("\n"):
+    for number, line in enumerate(_text(_fetch(source, headers, timeout, client)).split("\n"), 1):
         line = line.strip()
         if not line:
             continue
         try:
             row = json.loads(line)
         except ValueError:
+            if strict:
+                raise ValueError(f"invalid event record at line {number}") from None
             continue
         if isinstance(row, dict):
             rows.append(row)
+        elif strict:
+            raise ValueError(f"event record at line {number} must be an object")
     return rows
 
 
